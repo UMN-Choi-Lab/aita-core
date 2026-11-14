@@ -149,7 +149,7 @@ _SURVEY_ITEMS = ["helpful", "learned", "trust", "hints"]
 
 
 def _render_survey_tab():
-    st.subheader("Weekly Survey")
+    st.subheader("End-of-Semester Survey")
     counts = get_survey_consent_counts()
     rows = get_survey_rows()
     df = pd.DataFrame(rows)
@@ -163,16 +163,15 @@ def _render_survey_tab():
         st.info("No survey responses yet.")
         return
 
-    # Per week: response rate among students who saw the popup and acted on it
-    # (closing it with the X writes nothing, so it is not counted as shown).
-    weekly = df.groupby("week").agg(
-        done=("status", lambda s: int((s == "done").sum())),
-        skipped=("status", lambda s: int((s == "skipped").sum())),
-    )
-    weekly["response_rate"] = (weekly["done"] / (weekly["done"] + weekly["skipped"])).round(2)
-    weekly = weekly.join(done.groupby("week")[_SURVEY_ITEMS].mean().round(2))
-    st.markdown("**By week** (Likert means, 1 = strongly disagree, 5 = strongly agree)")
-    st.dataframe(weekly, use_container_width=True)
+    # Response rate among students who reached the questions (consented and
+    # either answered or pressed "Not now"; closing with the X writes nothing).
+    reached = df["student_id"].nunique()
+    st.markdown(f"**Response rate:** {done['student_id'].nunique()} of {reached} students "
+                f"who saw the questions ({done['student_id'].nunique() / reached:.0%})")
+    if len(done):
+        st.markdown("**Item means** (1 = strongly disagree, 5 = strongly agree)")
+        st.dataframe(done[_SURVEY_ITEMS].agg(["mean", "std", "count"]).round(2),
+                     use_container_width=True)
 
     if len(done):
         st.markdown("**If AITA weren't available, students would have…**")
@@ -182,7 +181,7 @@ def _render_survey_tab():
         if len(comments):
             st.markdown("**Recent comments**")
             for _, r in comments.tail(20).iloc[::-1].iterrows():
-                st.markdown(f"- Week {r['week']} ({_fmt_ct(r['timestamp'])}): {r['comment']}")
+                st.markdown(f"- {_fmt_ct(r['timestamp'])}: {r['comment']}")
 
     # Research export: consented students only. Join the two files on student_id
     # (the same salted hash in both tables).

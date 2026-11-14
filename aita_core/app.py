@@ -7,6 +7,7 @@ import os
 import sys
 import time
 import hashlib
+from datetime import date
 import jwt
 import streamlit as st
 from streamlit.components.v1 import html as _st_html
@@ -241,9 +242,9 @@ def _render_inline_feedback(interaction_id, msg_index):
             st.rerun()
 
 
-# Weekly pulse items. Wording of "trust" and "hints" mirrors the pre/post
+# End-of-semester survey items. Wording of "trust" and "hints" mirrors the pre/post
 # instrument (AITAResearch: post Q4/Q3, pre #19/#36) so the weekly series pairs
-# with it -- change them there too, or not at all mid-semester.
+# with it -- change them there too.
 _SURVEY_LIKERT = [
     ("helpful", "AITA helped me make progress on what I was working on."),
     ("learned", "AITA helped me understand the material, not just finish the task."),
@@ -261,7 +262,7 @@ _SURVEY_SUBSTITUTES = [
 _SURVEY_AFTER_ANSWERS = 2  # pop up once the student has read a couple of replies
 
 
-@st.dialog("Quick check-in (about 30 seconds)")
+@st.dialog("Quick survey about AITA (about 1 minute)")
 def _survey_dialog(cfg, student_id, week):
     if get_survey_consent(student_id) is None:
         consent_box = st.empty()
@@ -279,7 +280,7 @@ def _survey_dialog(cfg, student_id, week):
         set_survey_consent(student_id, 1)
         consent_box.empty()  # fall through to the questions in this same run
 
-    st.caption("Thinking about your recent use of AITA. "
+    st.caption("Thinking about your use of AITA this semester. "
                "1 = Strongly disagree, 5 = Strongly agree.")
     answers = {k: st.radio(q, [1, 2, 3, 4, 5], index=None, horizontal=True, key=f"sv_{k}")
                for k, q in _SURVEY_LIKERT}
@@ -301,14 +302,16 @@ def _survey_dialog(cfg, student_id, week):
 
 
 def _maybe_show_survey(cfg):
-    """Open the weekly pulse at most once per session, after a few replies."""
+    """Open the end-of-semester survey at most once per session, after a few replies."""
     if not cfg.survey_enabled or st.session_state.get("survey_checked"):
+        return
+    if not cfg.survey_open_date or date.today().isoformat() < cfg.survey_open_date:
         return
     answers = sum(m["role"] == "assistant" for m in st.session_state.chat_history)
     if answers < _SURVEY_AFTER_ANSWERS:
         return
     st.session_state.survey_checked = True
-    if survey_due(st.session_state.student_id, st.session_state.current_week):
+    if survey_due(st.session_state.student_id):
         _survey_dialog(cfg, st.session_state.student_id, st.session_state.current_week)
 
 

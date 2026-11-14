@@ -5,7 +5,7 @@ SQLite database for interaction logs, feedback, and feature requests.
 import sqlite3
 import os
 import statistics
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from aita_core.config import get_config
 
@@ -74,8 +74,8 @@ def _init_db(conn):
             FOREIGN KEY (interaction_id) REFERENCES interactions(id)
         );
 
-        -- Weekly research pulse. One consent decision per (anonymized) student;
-        -- one response row per student-week, status 'done' or 'skipped'.
+        -- End-of-semester research survey. One consent decision per (anonymized)
+        -- student; response rows are 'done' (once) or 'skipped' (each "Not now").
         CREATE TABLE IF NOT EXISTS survey_consent (
             student_id TEXT PRIMARY KEY,
             consent INTEGER NOT NULL,
@@ -134,13 +134,20 @@ def set_survey_consent(student_id, consent):
     conn.close()
 
 
-def survey_due(student_id, week):
-    """Due unless the student declined consent or already answered/skipped this week."""
+SURVEY_SNOOZE_DAYS = 3
+
+
+def survey_due(student_id, now=None):
+    """Due unless the student declined consent, already answered, or chose
+    "Not now" within the last SURVEY_SNOOZE_DAYS days."""
     if get_survey_consent(student_id) == 0:
         return False
+    now = now or datetime.now()
+    cutoff = (now - timedelta(days=SURVEY_SNOOZE_DAYS)).isoformat()
     conn = get_conn()
-    row = conn.execute("SELECT 1 FROM survey_responses WHERE student_id = ? AND week = ?",
-                       (student_id, week)).fetchone()
+    row = conn.execute(
+        "SELECT 1 FROM survey_responses WHERE student_id = ? "
+        "AND (status = 'done' OR timestamp > ?)", (student_id, cutoff)).fetchone()
     conn.close()
     return row is None
 

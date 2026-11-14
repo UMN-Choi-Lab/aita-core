@@ -88,10 +88,12 @@ class CourseConfig:
     # "Lectures are Monday; labs are Wednesday."
     meeting_pattern: str = ""
 
-    # Weekly in-app research pulse survey (see app._survey_dialog). Off unless the
-    # course sets survey_enabled=True; survey_consent_text must hold the
-    # IRB-approved consent wording shown once before the first pulse.
+    # One-time end-of-semester research survey (see app._survey_dialog). Off unless
+    # the course sets survey_enabled=True; it pops up from survey_open_date (ISO,
+    # e.g. "2026-12-07") on. survey_consent_text must hold the IRB-approved
+    # consent wording shown before the questions.
     survey_enabled: bool = False
+    survey_open_date: str = ""
     survey_consent_text: str = ""
 
     # Exam scope (auto-detected or manually set)
