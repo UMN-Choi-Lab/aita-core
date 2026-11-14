@@ -73,6 +73,28 @@ def _init_db(conn):
             error TEXT,
             FOREIGN KEY (interaction_id) REFERENCES interactions(id)
         );
+
+        -- Weekly research pulse. One consent decision per (anonymized) student;
+        -- one response row per student-week, status 'done' or 'skipped'.
+        CREATE TABLE IF NOT EXISTS survey_consent (
+            student_id TEXT PRIMARY KEY,
+            consent INTEGER NOT NULL,
+            timestamp TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS survey_responses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp TEXT NOT NULL,
+            student_id TEXT NOT NULL,
+            week INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            helpful INTEGER,
+            learned INTEGER,
+            trust INTEGER,
+            hints INTEGER,
+            substitute TEXT,
+            comment TEXT
+        );
     """)
     conn.commit()
 
@@ -91,6 +113,67 @@ def _init_db(conn):
         except sqlite3.OperationalError:
             conn.execute(f"ALTER TABLE shadow_interactions ADD COLUMN {col} {decl}")
             conn.commit()
+
+
+# --- Weekly survey ---
+
+def get_survey_consent(student_id):
+    """1 = agreed, 0 = declined, None = not asked yet."""
+    conn = get_conn()
+    row = conn.execute("SELECT consent FROM survey_consent WHERE student_id = ?",
+                       (student_id,)).fetchone()
+    conn.close()
+    return row["consent"] if row else None
+
+
+def set_survey_consent(student_id, consent):
+    conn = get_conn()
+    conn.execute("INSERT OR REPLACE INTO survey_consent VALUES (?, ?, ?)",
+                 (student_id, int(consent), datetime.now().isoformat()))
+    conn.commit()
+    conn.close()
+
+
+def survey_due(student_id, week):
+    """Due unless the student declined consent or already answered/skipped this week."""
+    if get_survey_consent(student_id) == 0:
+        return False
+    conn = get_conn()
+    row = conn.execute("SELECT 1 FROM survey_responses WHERE student_id = ? AND week = ?",
+                       (student_id, week)).fetchone()
+    conn.close()
+    return row is None
+
+
+def add_survey_response(student_id, week, status, helpful=None, learned=None,
+                        trust=None, hints=None, substitute=None, comment=None):
+    conn = get_conn()
+    conn.execute(
+        "INSERT INTO survey_responses (timestamp, student_id, week, status, helpful, "
+        "learned, trust, hints, substitute, comment) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (datetime.now().isoformat(), student_id, week, status, helpful, learned,
+         trust, hints, substitute, comment),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_survey_rows():
+    """All pulse rows with the student's current consent (1/0/None) attached."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT r.*, c.consent FROM survey_responses r "
+        "LEFT JOIN survey_consent c ON c.student_id = r.student_id ORDER BY r.id"
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def get_survey_consent_counts():
+    conn = get_conn()
+    rows = conn.execute("SELECT consent, COUNT(*) AS n FROM survey_consent GROUP BY consent").fetchall()
+    conn.close()
+    return {r["consent"]: r["n"] for r in rows}
 
 
 # --- Interactions ---

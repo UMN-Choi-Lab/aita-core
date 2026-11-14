@@ -11,6 +11,7 @@ from aita_core.db import (
     get_interaction_stats, get_interactions, get_feedback,
     get_feature_requests, update_feature_request_status,
     get_shadow_pairs, get_shadow_stats,
+    get_survey_rows, get_survey_consent_counts,
 )
 from aita_core.config import get_config
 
@@ -144,6 +145,62 @@ def _render_shadow_tab(stats):
                 st.markdown(sp["shadow_response"] or "_none_")
 
 
+_SURVEY_ITEMS = ["helpful", "learned", "trust", "hints"]
+
+
+def _render_survey_tab():
+    st.subheader("Weekly Survey")
+    counts = get_survey_consent_counts()
+    rows = get_survey_rows()
+    df = pd.DataFrame(rows)
+    done = df[df["status"] == "done"] if rows else df
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Consented", counts.get(1, 0))
+    c2.metric("Declined", counts.get(0, 0))
+    c3.metric("Completed responses", len(done))
+    if not rows:
+        st.info("No survey responses yet.")
+        return
+
+    # Per week: response rate among students who saw the popup and acted on it
+    # (closing it with the X writes nothing, so it is not counted as shown).
+    weekly = df.groupby("week").agg(
+        done=("status", lambda s: int((s == "done").sum())),
+        skipped=("status", lambda s: int((s == "skipped").sum())),
+    )
+    weekly["response_rate"] = (weekly["done"] / (weekly["done"] + weekly["skipped"])).round(2)
+    weekly = weekly.join(done.groupby("week")[_SURVEY_ITEMS].mean().round(2))
+    st.markdown("**By week** (Likert means, 1 = strongly disagree, 5 = strongly agree)")
+    st.dataframe(weekly, use_container_width=True)
+
+    if len(done):
+        st.markdown("**If AITA weren't available, students would have…**")
+        st.bar_chart(done["substitute"].value_counts(), horizontal=True)
+
+        comments = done[done["comment"].fillna("").str.strip() != ""]
+        if len(comments):
+            st.markdown("**Recent comments**")
+            for _, r in comments.tail(20).iloc[::-1].iterrows():
+                st.markdown(f"- Week {r['week']} ({_fmt_ct(r['timestamp'])}): {r['comment']}")
+
+    # Research export: consented students only. Join the two files on student_id
+    # (the same salted hash in both tables).
+    st.markdown("---")
+    st.markdown("**Export for analysis** (consented students only)")
+    consented = df[df["consent"] == 1]
+    ids = set(consented["student_id"])
+    ix = pd.DataFrame(get_interactions(limit=-1))
+    ix = ix[ix["student_id"].isin(ids)] if len(ix) else ix
+    stamp = datetime.now().strftime("%Y%m%d")
+    short = get_config().course_short_name.replace(" ", "")
+    e1, e2 = st.columns(2)
+    e1.download_button("Survey responses (CSV)", consented.to_csv(index=False),
+                       f"{short}_survey_{stamp}.csv", "text/csv", use_container_width=True)
+    e2.download_button("Their interactions (CSV)", ix.to_csv(index=False),
+                       f"{short}_interactions_{stamp}.csv", "text/csv", use_container_width=True)
+
+
 def admin_dashboard():
     st.title("AITA Admin Dashboard")
 
@@ -159,14 +216,14 @@ def admin_dashboard():
     st.markdown("---")
 
     # --- Tabs ---
-    tabs = ["Interaction History", "Feedback", "Feature Requests", "Course Settings"]
+    tabs = ["Interaction History", "Feedback", "Survey", "Feature Requests", "Course Settings"]
     shadow_stats = get_shadow_stats()
     if shadow_stats["total"]:
         tabs.insert(1, "Shadow Model")
-        tab_history, tab_shadow, tab_feedback, tab_requests, tab_settings = st.tabs(tabs)
-    else:
-        tab_shadow = None
-        tab_history, tab_feedback, tab_requests, tab_settings = st.tabs(tabs)
+    t = dict(zip(tabs, st.tabs(tabs)))
+    tab_history, tab_feedback = t["Interaction History"], t["Feedback"]
+    tab_requests, tab_settings = t["Feature Requests"], t["Course Settings"]
+    tab_shadow = t.get("Shadow Model")
 
     # --- Interaction History ---
     with tab_history:
@@ -224,6 +281,10 @@ def admin_dashboard():
                         st.markdown(f"**Original question:** {fb['question']}")
                     if fb.get("response"):
                         st.markdown(f"**Bot response:** {fb['response']}")
+
+    # --- Survey ---
+    with t["Survey"]:
+        _render_survey_tab()
 
     # --- Feature Requests ---
     with tab_requests:

@@ -88,6 +88,12 @@ class CourseConfig:
     # "Lectures are Monday; labs are Wednesday."
     meeting_pattern: str = ""
 
+    # Weekly in-app research pulse survey (see app._survey_dialog). Off unless the
+    # course sets survey_enabled=True; survey_consent_text must hold the
+    # IRB-approved consent wording shown once before the first pulse.
+    survey_enabled: bool = False
+    survey_consent_text: str = ""
+
     # Exam scope (auto-detected or manually set)
     # Format: {"Midterm 1": {"week_start": 1, "week_end": 7}, ...}
     exam_scope: dict = field(default_factory=dict)

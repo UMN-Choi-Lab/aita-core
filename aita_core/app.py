@@ -14,7 +14,9 @@ from streamlit.components.v1 import html as _st_html
 from aita_core.config import get_config
 from aita_core.rag import chat
 from aita_core import shadow
-from aita_core.db import log_interaction, rate_interaction, add_feedback, add_feature_request
+from aita_core.db import (log_interaction, rate_interaction, add_feedback, add_feature_request,
+                          get_survey_consent, set_survey_consent, survey_due,
+                          add_survey_response)
 from aita_core.admin import admin_page, is_admin_user
 
 
@@ -239,6 +241,77 @@ def _render_inline_feedback(interaction_id, msg_index):
             st.rerun()
 
 
+# Weekly pulse items. Wording of "trust" and "hints" mirrors the pre/post
+# instrument (AITAResearch: post Q4/Q3, pre #19/#36) so the weekly series pairs
+# with it -- change them there too, or not at all mid-semester.
+_SURVEY_LIKERT = [
+    ("helpful", "AITA helped me make progress on what I was working on."),
+    ("learned", "AITA helped me understand the material, not just finish the task."),
+    ("trust", "I trusted that AITA's responses were accurate and consistent with the course materials."),
+    ("hints", "Getting hints and questions instead of direct answers was worth it, even when it was slower."),
+]
+_SURVEY_SUBSTITUTES = [
+    "Asked the instructor or TA",
+    "Used ChatGPT or another AI tool",
+    "Asked a classmate",
+    "Looked through notes, slides, or handouts",
+    "Waited or gave up",
+    "Something else",
+]
+_SURVEY_AFTER_ANSWERS = 2  # pop up once the student has read a couple of replies
+
+
+@st.dialog("Quick check-in (about 30 seconds)")
+def _survey_dialog(cfg, student_id, week):
+    if get_survey_consent(student_id) is None:
+        consent_box = st.empty()
+        with consent_box.container():
+            st.markdown(cfg.survey_consent_text)
+            c1, c2 = st.columns(2)
+            agreed = c1.button("I agree", type="primary", use_container_width=True)
+            declined = c2.button("I do not agree", use_container_width=True)
+            st.caption("Either way, you can keep using AITA exactly as before.")
+        if declined:
+            set_survey_consent(student_id, 0)
+            st.rerun()
+        if not agreed:
+            return
+        set_survey_consent(student_id, 1)
+        consent_box.empty()  # fall through to the questions in this same run
+
+    st.caption("Thinking about your recent use of AITA. "
+               "1 = Strongly disagree, 5 = Strongly agree.")
+    answers = {k: st.radio(q, [1, 2, 3, 4, 5], index=None, horizontal=True, key=f"sv_{k}")
+               for k, q in _SURVEY_LIKERT}
+    substitute = st.radio("If AITA weren't available, what would you most likely have done?",
+                          _SURVEY_SUBSTITUTES, index=None, key="sv_substitute")
+    comment = st.text_area("Anything else? (optional)", key="sv_comment")
+    c1, c2 = st.columns(2)
+    if c1.button("Submit", type="primary", use_container_width=True):
+        if None in answers.values() or substitute is None:
+            st.warning("Please answer each question, or choose Not now.")
+        else:
+            add_survey_response(student_id, week, "done", substitute=substitute,
+                                comment=comment.strip(), **answers)
+            st.toast("Thanks! That helps us improve AITA.")
+            st.rerun()
+    if c2.button("Not now", use_container_width=True):
+        add_survey_response(student_id, week, "skipped")
+        st.rerun()
+
+
+def _maybe_show_survey(cfg):
+    """Open the weekly pulse at most once per session, after a few replies."""
+    if not cfg.survey_enabled or st.session_state.get("survey_checked"):
+        return
+    answers = sum(m["role"] == "assistant" for m in st.session_state.chat_history)
+    if answers < _SURVEY_AFTER_ANSWERS:
+        return
+    st.session_state.survey_checked = True
+    if survey_due(st.session_state.student_id, st.session_state.current_week):
+        _survey_dialog(cfg, st.session_state.student_id, st.session_state.current_week)
+
+
 def login_page():
     cfg = get_config()
     st.title(cfg.course_name)
@@ -394,6 +467,8 @@ def chat_page():
                 iid = msg.get("interaction_id")
                 if iid is not None:
                     _render_inline_feedback(iid, i)
+
+    _maybe_show_survey(cfg)
 
     # Show example prompt buttons when chat is empty
     if not st.session_state.chat_history:
