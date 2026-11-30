@@ -259,7 +259,6 @@ _SURVEY_SUBSTITUTES = [
     "Waited or gave up",
     "Something else",
 ]
-_SURVEY_AFTER_ANSWERS = 2  # pop up once the student has read a couple of replies
 
 
 @st.dialog("Quick survey about AITA (about 1 minute)")
@@ -302,13 +301,10 @@ def _survey_dialog(cfg, student_id, week):
 
 
 def _maybe_show_survey(cfg):
-    """Open the end-of-semester survey at most once per session, after a few replies."""
+    """Open the end-of-semester survey once per session, on the first chat-page view."""
     if not cfg.survey_enabled or st.session_state.get("survey_checked"):
         return
     if not cfg.survey_open_date or date.today().isoformat() < cfg.survey_open_date:
-        return
-    answers = sum(m["role"] == "assistant" for m in st.session_state.chat_history)
-    if answers < _SURVEY_AFTER_ANSWERS:
         return
     st.session_state.survey_checked = True
     if survey_due(st.session_state.student_id):
